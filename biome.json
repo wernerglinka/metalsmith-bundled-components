@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.4.15/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -35,13 +35,15 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "recommended": true,
+      "preset": "recommended",
+      "complexity": {
+        "useArrowFunction": "off",
+        "useOptionalChain": "off"
+      },
       "suspicious": {
         "noConsole": {
           "level": "error",
-          "options": {
-            "allow": ["warn", "error"]
-          }
+          "options": { "allow": ["warn", "error"] }
         },
         "noDebugger": "error",
         "noDoubleEquals": "error"
@@ -56,14 +58,20 @@
       }
     }
   },
+  "assist": {
+    "enabled": true,
+    "actions": {
+      "source": {
+        "organizeImports": "off"
+      }
+    }
+  },
   "overrides": [
     {
       "includes": ["test/**/*.js"],
       "linter": {
         "rules": {
-          "suspicious": {
-            "noConsole": "off"
-          }
+          "suspicious": { "noConsole": "off" }
         }
       }
     }
