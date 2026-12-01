@@ -33,7 +33,9 @@ update-deps .                           # Dependency update
 
 ## metalsmith-bundled-components
 
-This Metalsmith plugin automatically discovers and bundles CSS and JavaScript files from component-based architectures. It uses esbuild.build() with plugins for modern, fast bundling with tree shaking, PostCSS integration, CSS @import resolution, complete minification, and supports bundling main application entry points alongside components.
+This Metalsmith plugin automatically discovers and bundles CSS and JavaScript files from component-based architectures. It uses esbuild.build() for bundling with tree shaking, optional PostCSS processing, CSS @import resolution and minification, and bundles main application entry points alongside components. It also validates section frontmatter against component manifests, can wrap component CSS in cascade layers with site overrides, and can emit `components-schema.json`, the composed field schema an external editor reads.
+
+The design, the build phases and the invariants are in `docs/THEORY.md`. Read it before changing behavior. The emitted schema shape and the two subpath exports (`./schema`, `./validation`, used by metalsmith-section-pages) are public API.
 
 **Node Version:** This plugin requires Node.js >= 22.0.0 (see `.nvmrc` for recommended version)
 
@@ -73,18 +75,20 @@ This plugin is ESM-only and ships src/ directly — no build step.
 
 The plugin implements an intelligent workflow that optimizes bundle sizes through template analysis:
 
-1. **Detects used components** from page frontmatter `sections` arrays
+1. **Detects used components** from any `sectionType` value at any depth in the frontmatter of `.html`/`.njk` files, from Nunjucks `from`/`include` statements in those files, and from `.njk` layout files on disk. The plugin must therefore run after Markdown conversion
 2. **Resolves transitive dependencies** via component `requires` arrays
 3. **Filters components** to only bundle what's actually needed
 4. **Validates requirements** ensuring all dependencies exist
 5. **Orders components** in filesystem discovery order within base/section groups
 6. **Processes CSS** with concatenation → temp copy → @import resolution → minification flow
 7. **Bundles assets** using esbuild.build() with plugin support
-8. **Isolates JavaScript** with IIFEs to prevent global scope pollution
+8. **Isolates JavaScript** by importing each component script as an ES module into one entry, bundled as a single IIFE
 9. **Supports main entry points** for bundling application-wide CSS/JS
 10. **Resolves @import statements** automatically by copying dependencies to temp directory
-11. **Applies complete minification** to all CSS and JS (main + components) in production
-12. **Integrates PostCSS** via esbuild-plugin-postcss
+11. **Applies minification** to all CSS and JS (main + components) when `minifyOutput: true`
+12. **Runs PostCSS** through a small esbuild `onLoad` plugin in `src/processors/esbuild-processor.js` that passes every loaded `.css` file through `postcss(plugins)`
+13. **Wraps component CSS in cascade layers** and appends site overrides when `layers.enabled` is set
+14. **Emits the editor schema** when `schema.enabled` is set
 
 ### Automatic Tree-Shaking via Template Analysis
 
@@ -92,7 +96,7 @@ The plugin automatically analyzes your pages to determine which components are a
 
 **How it works:**
 
-1. Scans page frontmatter for `sections` arrays containing `sectionType` declarations
+1. Walks the frontmatter of every `.html`/`.njk` file for `sectionType` values at any depth, and reads Nunjucks `from`/`include` statements from page contents and layout files
 2. Follows component dependency chains via `requires` arrays in manifests
 3. Only bundles components that are used (directly or transitively)
 
@@ -103,7 +107,7 @@ The plugin automatically analyzes your pages to determine which components are a
 sections:
   - sectionType: hero
     text:
-      title: 'Welcome'
+      title: "Welcome"
 ---
 ```
 
@@ -120,14 +124,13 @@ If `hero` requires `["button", "image"]` and `button` requires `["icon"]`, the b
 - `validateRequirements()` - Ensures all required components exist
 - `bundleWithESBuild()` - Bundles CSS and JS using esbuild.build() with plugins
 
-### Production Mode Minification
+### Minification
 
-The plugin automatically minifies all CSS and JavaScript in production mode:
+Minification is controlled by one option, `minifyOutput` (default `false`). The plugin does not read `NODE_ENV`, `metalsmith.env()` or metadata; the site decides, typically with `minifyOutput: process.env.NODE_ENV === 'production'`.
 
 - CSS minification includes removing whitespace, comments, and optimizing selectors
 - JavaScript minification includes removing whitespace, shortening variable names, and tree shaking
 - Both main entry points and component bundles are minified
-- Controlled via `metalsmith.metadata().env` or `options.env` (default: 'development')
 
 ### Core Algorithm: Simplified Component Ordering
 
@@ -135,7 +138,7 @@ The plugin uses a simplified approach that works because components are namespac
 
 ```javascript
 // Simple filesystem discovery order within groups
-const sortedComponents = [...baseComponents, ...sectionComponents];
+const buildOrder = [...baseComponents.map((c) => c.name), ...sectionComponents.map((c) => c.name)];
 
 // Basic requirement validation (no complex dependency resolution)
 function validateRequirements(componentMap) {
@@ -170,8 +173,8 @@ Key test fixtures:
 
 Key test areas:
 
-- **Integration tests** - PostCSS @import resolution, production minification
-- **Unit tests** - Component discovery, options validation, requirement validation
+- **Integration tests** - PostCSS processing with real plugins, @import resolution, minification, cascade layers, requirement validation
+- **Unit tests** - Component discovery, options, section validation, schema emit, template parsing, dependency resolution, CSS layers
 - **Real-world scenarios** - Based on actual testbed project analysis
 
 When updating tests, ensure that:
@@ -252,7 +255,7 @@ release automation does not check this.
 
 This plugin uses the automated release process with GitHub CLI integration. The process is fully automated and handles:
 
-- Quality checks (ESLint and all tests)
+- Quality checks (Biome and all tests)
 - Version management (package.json and git tags)
 - Changelog generation (from commit messages)
 - GitHub release creation (automated via GitHub CLI)

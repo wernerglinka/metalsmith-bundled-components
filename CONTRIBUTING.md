@@ -1,84 +1,48 @@
-# Contributing to metalsmith-plugin-name
+# Contributing to metalsmith-bundled-components
 
-Thank you for your interest in contributing to this Metalsmith plugin! This document outlines the guidelines and workflows for contributing to this project.
+Bug reports and pull requests are welcome.
 
-## Development Setup
+## Setup
 
-1. Clone the repository
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-3. Use Node.js version specified in `.nvmrc`:
-   ```bash
-   nvm use
-   ```
+The plugin is ESM-only, requires Node.js 22 or newer, and has no build step:
+`src/` is what ships.
 
-## Development Workflow
+```bash
+git clone https://github.com/wernerglinka/metalsmith-bundled-components.git
+cd metalsmith-bundled-components
+npm install
+```
 
-1. Create a branch for your changes:
+## Before opening a pull request
 
-   ```bash
-   git checkout -b feature/your-feature-name
-   ```
+```bash
+npm run lint    # Biome: lint and format, applying fixes
+npm test        # node:test, integration and unit suites
+npm run coverage
+```
 
-2. Make your changes, following the coding standards
+- Add or update tests for every behavior change. Integration tests live in
+  `test/index.test.js` and use a real Metalsmith instance against the
+  fixtures in `test/fixtures/`; unit tests live in `test/unit/`. Do not mock
+  Metalsmith.
+- Update `README.md` when an option, default, or output shape changes, and
+  `docs/THEORY.md` when the design changes.
+- Do not edit `CHANGELOG.md`. It is generated from commit messages at
+  release time.
 
-3. Add tests for your changes
+## Commit messages
 
-4. Run tests:
+Use a semantic prefix: `feat:`, `fix:`, `docs:`, `test:`, `refactor:`,
+`perf:`, `chore:`. Commits prefixed `chore:`, `ci:` or `dev:` are left out of
+the changelog.
 
-   ```bash
-   npm test
-   ```
+## Reporting a bug
 
-5. Run linting:
-
-   ```bash
-   npm run lint
-   ```
-
-6. Format your code:
-
-   ```bash
-   npm run format
-   ```
-
-7. Build the package:
-   ```bash
-   npm run build
-   ```
-
-## Commit Message Guidelines
-
-Please follow the conventional commit message format:
-
-- `feat:` - A new feature
-- `fix:` - A bug fix
-- `docs:` - Documentation changes
-- `style:` - Changes that do not affect the meaning of the code (formatting)
-- `refactor:` - A code change that neither fixes a bug nor adds a feature
-- `perf:` - A code change that improves performance
-- `test:` - Adding missing tests or correcting existing tests
-- `chore:` - Changes to the build process or auxiliary tools
-
-Example: `feat: add support for custom templates`
-
-## Pull Request Process
-
-1. Update the README.md with details of changes to the interface, if applicable
-2. Ensure all tests pass and coverage remains high
-3. Update the CHANGELOG.md following the existing format
-4. Submit a pull request with a clear description of the changes
-
-## Code Standards
-
-- Follow the ESLint configuration
-- Maintain high test coverage (aim for >90%)
-- Use JSDoc comments for all functions and types
-- Support both ESM and CommonJS
-- Follow existing code patterns and naming conventions
+Include the plugin version, your Node.js version, the options you pass, and
+the smallest component layout that reproduces the problem. Output from
+`DEBUG=metalsmith-bundled-components*` helps.
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the project's MIT License.
+By contributing you agree that your contributions are licensed under the
+project's MIT license.

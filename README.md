@@ -17,7 +17,7 @@ A Metalsmith plugin that automatically discovers and bundles CSS and JavaScript 
 - **CSS @import resolution** - Automatically resolves @import statements in main CSS files
 - **Complete minification** - All CSS and JS (main + components) properly minified in production
 - **Main entry points** - Bundle your main CSS/JS files alongside components
-- **PostCSS integration** - PostCSS support via esbuild plugins
+- **PostCSS integration** - Runs your PostCSS plugins over the bundle and every imported stylesheet
 - **Simple, predictable ordering** - Main entries → base components → sections (filesystem order)
 - **Component validation** - Validates component properties to prevent silent failures
 - **Editor schema emit** - Optionally emits a composed field schema per section for external editors/form generators
@@ -31,7 +31,15 @@ npm install metalsmith-bundled-components
 ```
 
 This plugin is published as ESM only and requires Node.js 22 or newer. CommonJS
-consumers should pin to the 0.10.x line.
+projects on Node.js 22.12 or newer can still load it, because Node can load ES
+modules from CommonJS there; the plugin is the `default` property of the
+loaded module. CommonJS projects on anything older should pin to the 0.10.x line.
+
+**Where it goes in the pipeline.** Component detection reads `sectionType`
+values and Nunjucks `from`/`include` statements from `.html` and `.njk`
+files only, so run the plugin after Markdown has been converted to HTML. Placed
+earlier, it sees `.md` files, detects no sections in them, and bundles only
+what the layouts reference.
 
 ## Usage
 
@@ -42,12 +50,8 @@ Pass `metalsmith-bundled-components` to `metalsmith.use`:
 ```js
 import Metalsmith from 'metalsmith';
 import bundledComponents from 'metalsmith-bundled-components';
-import { fileURLToPath } from 'url';
-import { dirname } from 'path';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-Metalsmith(__dirname)
+Metalsmith(import.meta.dirname)
   .use(bundledComponents()) // default options
   .build((err) => {
     if (err) throw err;
@@ -59,12 +63,8 @@ Metalsmith(__dirname)
 ```js
 import Metalsmith from 'metalsmith';
 import bundledComponents from 'metalsmith-bundled-components';
-import { fileURLToPath } from 'url';
-import { dirname } from 'path';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-Metalsmith(__dirname)
+Metalsmith(import.meta.dirname)
   .use(
     bundledComponents({
       basePath: 'components/base',
@@ -78,17 +78,13 @@ Metalsmith(__dirname)
   });
 ```
 
-### With Main Entry Points (New!)
+### With Main Entry Points
 
 ```js
 import Metalsmith from 'metalsmith';
 import bundledComponents from 'metalsmith-bundled-components';
-import { fileURLToPath } from 'url';
-import { dirname } from 'path';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-Metalsmith(__dirname)
+Metalsmith(import.meta.dirname)
   .use(
     bundledComponents({
       // Bundle main app files along with components
@@ -111,12 +107,8 @@ import Metalsmith from 'metalsmith';
 import bundledComponents from 'metalsmith-bundled-components';
 import autoprefixer from 'autoprefixer';
 import cssnano from 'cssnano';
-import { fileURLToPath } from 'url';
-import { dirname } from 'path';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-Metalsmith(__dirname)
+Metalsmith(import.meta.dirname)
   .use(
     bundledComponents({
       basePath: 'lib/layouts/components/_partials',
@@ -142,24 +134,29 @@ This configuration:
 3. Applies autoprefixer to add vendor prefixes for better browser compatibility
 4. Minifies the CSS output using cssnano with default settings
 
-The resulting bundled CSS will be properly ordered by dependencies, prefixed for browser compatibility, and minified for production use.
+The resulting bundled CSS is concatenated in the fixed order described under Features (main entry, then base components, then sections), prefixed for browser compatibility, and minified for production use.
+
+PostCSS runs on the concatenated bundle and on each file it pulls in through `@import`, before esbuild resolves the imports and minifies. A plugin that throws fails the build. Pass plugin functions or instances, exactly as you would to `postcss()`; with `enabled: true` and an empty `plugins` array nothing is run.
+
+> **Fixed after 1.5.0.** In 1.5.0 and earlier the `postcss` option was accepted but the plugins were never applied to the CSS bundle. If you configured autoprefixer or cssnano there, the output was not prefixed or processed. Upgrading turns them on, so expect the CSS output to change.
 
 ### Options
 
-| Option         | Description                                              | Type      | Default                                                   |
-| -------------- | -------------------------------------------------------- | --------- | --------------------------------------------------------- |
-| `basePath`     | Path to base/atomic components directory                 | `String`  | `'lib/layouts/components/_partials'`                      |
-| `sectionsPath` | Path to section/composite components directory           | `String`  | `'lib/layouts/components/sections'`                       |
-| `layoutsPath`  | Path to layouts directory for scanning template includes | `String`  | `'lib/layouts'`                                           |
-| `cssDest`      | Destination path for bundled CSS                         | `String`  | `'assets/main.css'`                                       |
-| `jsDest`       | Destination path for bundled JavaScript                  | `String`  | `'assets/main.js'`                                        |
-| `mainCSSEntry` | Main CSS entry point (design tokens, base styles)        | `String`  | `'lib/assets/main.css'`                                   |
-| `mainJSEntry`  | Main JS entry point (app initialization code)            | `String`  | `'lib/assets/main.js'`                                    |
-| `minifyOutput` | Enable esbuild minification for production builds        | `Boolean` | `false`                                                   |
-| `postcss`      | PostCSS configuration (enabled, plugins, options)        | `Object`  | `{ enabled: false, plugins: [], options: {} }`            |
-| `validation`   | Section validation configuration                         | `Object`  | `{ enabled: true, strict: false, reportAllErrors: true }` |
-| `schema`       | Editor schema emit configuration                         | `Object`  | `{ enabled: false, dest: 'assets/components-schema.json' }` |
-| `layers`       | Cascade layer wrapping and site override pickup          | `Object`  | `{ enabled: false, order: ['tokens', 'base', 'components', 'site'], componentsLayer: 'components', siteLayer: 'site', overridesPath: 'lib/overrides' }` |
+| Option         | Description                                              | Type                   | Default                                                                                                                                                 |
+| -------------- | -------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `basePath`     | Path to base/atomic components directory                 | `String`               | `'lib/layouts/components/_partials'`                                                                                                                    |
+| `sectionsPath` | Path to section/composite components directory           | `String`               | `'lib/layouts/components/sections'`                                                                                                                     |
+| `layoutsPath`  | Path to layouts directory for scanning template includes | `String`               | `'lib/layouts'`                                                                                                                                         |
+| `cssDest`      | Destination path for bundled CSS                         | `String`               | `'assets/main.css'`                                                                                                                                     |
+| `jsDest`       | Destination path for bundled JavaScript                  | `String`               | `'assets/main.js'`                                                                                                                                      |
+| `mainCSSEntry` | Main CSS entry point (design tokens, base styles)        | `String`               | `'lib/assets/main.css'`                                                                                                                                 |
+| `mainJSEntry`  | Main JS entry point (app initialization code)            | `String`               | `'lib/assets/main.js'`                                                                                                                                  |
+| `minifyOutput` | Enable esbuild minification for production builds        | `Boolean`              | `false`                                                                                                                                                 |
+| `target`       | esbuild `target` for the JavaScript bundle               | `String` or `String[]` | `'es2020'`                                                                                                                                              |
+| `postcss`      | PostCSS configuration (enabled, plugins, options)        | `Object`               | `{ enabled: false, plugins: [], options: {} }`                                                                                                          |
+| `validation`   | Section validation configuration                         | `Object`               | `{ enabled: true, strict: false, reportAllErrors: true }`                                                                                               |
+| `schema`       | Editor schema emit configuration                         | `Object`               | `{ enabled: false, dest: 'assets/components-schema.json' }`                                                                                             |
+| `layers`       | Cascade layer wrapping and site override pickup          | `Object`               | `{ enabled: false, order: ['tokens', 'base', 'components', 'site'], componentsLayer: 'components', siteLayer: 'site', overridesPath: 'lib/overrides' }` |
 
 ## Cascade Layers and Site Overrides
 
@@ -180,6 +177,7 @@ The bundle then looks like this:
 ```css
 @layer tokens, base, components, site;
 @layer components.button, components.hero;
+@layer site.hero;
 
 /* main.css, exactly as authored */
 
@@ -194,13 +192,13 @@ The bundle then looks like this:
 
 Anything in `site` beats anything in `components`, whatever its specificity and wherever it sits in the file. A one-class override wins over a canon rule with three, so overrides stay small and canon component directories stay pristine and re-installable.
 
-**Overrides** live at `<overridesPath>/<name>/<name>.css`, mirroring how components themselves are laid out. They are picked up only for components the build actually uses, so a site that overrides nothing ships nothing extra, and an override for an unused component costs nothing.
+**Overrides** live at `<overridesPath>/<name>/<name>.css`, mirroring how components themselves are laid out. They are picked up only for components the build actually uses, so a site that overrides nothing ships nothing extra, and an override for an unused component costs nothing. A used component that ships no stylesheet of its own still gets its override, so a site can style a component the library leaves unstyled.
 
 **Sublayer names** keep devtools attribution readable: you can see that a rule came from `components.hero` rather than from an anonymous blob of concatenated CSS.
 
 **Sublayers are declared in dependency order.** Within a parent layer, later-declared sublayers win, so the bundler declares each component's sublayer after the sublayers of everything it `requires`. A shared base section that every component requires (a `commons` section, say) is therefore declared first and ranks lowest, and any component that builds on it can override its rules — regardless of specificity, of where either component's rules sit in the bundle, or of how the component names happen to sort.
 
-**Only assembled CSS is wrapped.** The main entry is hand-authored and passes through exactly as written, which is where a site declares its own `@layer` blocks if it wants them. A component stylesheet that begins with `@import` or `@charset` is also left unwrapped, since neither is valid inside a layer block; it keeps working, it just does not participate in layer precedence.
+**Only assembled CSS is wrapped.** The main entry is hand-authored and passes through exactly as written, which is where a site declares its own `@layer` blocks if it wants them. A component or override stylesheet that contains an `@import` or `@charset` line anywhere is also left unwrapped, since neither is valid inside a layer block; it keeps working, it just does not participate in layer precedence.
 
 The `order` array is emitted as the bundle's `@layer` statement, so precedence comes from configuration rather than from whichever component happened to be concatenated first.
 
@@ -342,31 +340,41 @@ This accepts `"primary"`, `"tertiary small"`, `"inverted small"`, etc.
 
 **Helpful Error Messages**: Get error messages with file context and helpful tips.
 
+Validation covers `.html`, `.htm`, `.md` and `.markdown` files that carry a top-level `sections` array. Sections nested deeper in the frontmatter are bundled but not validated.
+
 ### Error Message Example
 
+Errors are written to stderr, one entry per failure:
+
 ```
-❌ Section Validation Errors:
+Section Validation Errors:
 
-Section 0 (hero) in src/index.md:
-  - containerFields.isAnimated: expected boolean, got string "false"
-  - text.titleTag: "header" is invalid. Must be one of: h1, h2, h3, h4, h5, h6
-  - ctas[0].buttonStyle: "blue" is invalid. Must be one of: primary, secondary, ghost, none
-
+  Section 0 (hero) in index.html:
+  containerFields.isAnimated: expected boolean, got string "false"
 Tip: String "false" evaluates to true in templates. Use boolean false instead.
+
+  Section 0 (hero) in index.html:
+  text.titleTag: "header" is invalid. Must be one of: h1, h2, h3, h4, h5, h6
+Tip: Use h1, h2, h3, h4, h5, or h6 instead of "header".
+
+  Section 0 (hero) in index.html:
+  ctas[0].buttonStyle: "blue" does not match pattern ^(primary|secondary|ghost|none)( small)?$
 ```
+
+With `reportAllErrors: true` (the default) every missing required property is reported, along with the first failing constraint of each declared property. With `reportAllErrors: false` only the first failure in each section is reported. In 1.5.0 and earlier the option had no effect and only the first failure was ever reported.
 
 ### Validation Configuration
 
 Configure validation behavior in plugin options:
 
 ```js
-Metalsmith(__dirname)
+Metalsmith(import.meta.dirname)
   .use(
     bundledComponents({
       validation: {
         enabled: true, // Enable/disable validation
         strict: false, // Fail build on errors vs warnings only
-        reportAllErrors: true // Report all errors vs stop on first
+        reportAllErrors: true // Report every failure in a section vs only the first
       }
     })
   )
@@ -382,7 +390,7 @@ For external editors or form generators that author section content, the plugin 
 Enable it in plugin options:
 
 ```js
-Metalsmith(__dirname)
+Metalsmith(import.meta.dirname)
   .use(
     bundledComponents({
       schema: {
@@ -396,7 +404,7 @@ Metalsmith(__dirname)
   });
 ```
 
-The artifact is a map from section name to its fully resolved, nested field tree. It is built from **all** section components, not the tree-shaken set, so an editor always sees the full authoring palette regardless of what a given build uses.
+The artifact is a JSON object keyed by section name. Each entry has the shape `{ "name": "<section>", "fields": { ... } }`, where `fields` is the fully resolved, nested field tree. It is built from **all** section components, not the tree-shaken set, so an editor always sees the full authoring palette regardless of what a given build uses.
 
 ### The `fields` block
 
@@ -442,7 +450,7 @@ So that shared field groups are defined once on a partial and reused, compositio
 
 Here `text`, `image`, and `ctas` are inserted under their keys, while the shared `commons` fields (such as a `containerFields` wrapper) are spread onto the section root. `$use` and `$extends` targets should also appear in `requires`. Unknown references and reference cycles throw a build error; a `$extends` target that resolves to a single leaf field (rather than a group) also throws.
 
-Components without a `fields` block are simply omitted from the schema, so you can migrate components to the format incrementally. That holds for references too: a section whose `$use`/`$extends` target has no `fields` block yet is left out of the schema and reported on stdout, rather than failing the build. A site partway through migration gets a partial schema that fills in as its components are updated. A component that needs a `fields` block only as a shared composition source (referenced by other components via `$use`/`$extends`) but is not an authorable section itself can set `"abstract": true` to stay out of the emitted schema while remaining available for composition.
+Components without a `fields` block are simply omitted from the schema, so you can migrate components to the format incrementally. That holds for references too: a section whose `$use`/`$extends` target has no `fields` block yet is left out of the schema and reported with a warning on stderr, rather than failing the build. A site partway through migration gets a partial schema that fills in as its components are updated. A component that needs a `fields` block only as a shared composition source (referenced by other components via `$use`/`$extends`) but is not an authorable section itself can set `"abstract": true` to stay out of the emitted schema while remaining available for composition.
 
 ## Additional PostCSS Examples
 
@@ -454,12 +462,8 @@ import bundledComponents from 'metalsmith-bundled-components';
 import autoprefixer from 'autoprefixer';
 import cssnano from 'cssnano';
 import postcssCustomMedia from 'postcss-custom-media';
-import { fileURLToPath } from 'url';
-import { dirname } from 'path';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-Metalsmith(__dirname)
+Metalsmith(import.meta.dirname)
   .use(
     bundledComponents({
       postcss: {
@@ -480,12 +484,8 @@ import Metalsmith from 'metalsmith';
 import bundledComponents from 'metalsmith-bundled-components';
 import postcssNested from 'postcss-nested';
 import autoprefixer from 'autoprefixer';
-import { fileURLToPath } from 'url';
-import { dirname } from 'path';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-Metalsmith(__dirname)
+Metalsmith(import.meta.dirname)
   .use(
     bundledComponents({
       postcss: {
@@ -518,9 +518,9 @@ Your main CSS file can use @import statements with the following supported direc
 
 ```css
 /* main.css */
-@import './styles/_design-tokens.css';
-@import './styles/_base.css';
-@import './_utilities.css'; /* Files in same directory */
+@import "./styles/_design-tokens.css";
+@import "./styles/_base.css";
+@import "./_utilities.css"; /* Files in same directory */
 
 /* Your main application styles */
 body {
@@ -532,7 +532,7 @@ body {
 **Expected Directory Structure:**
 
 ```
-src/assets/
+lib/assets/
 ├── main.css               /* Main CSS entry point */
 ├── _utilities.css         /* CSS files in same directory */
 └── styles/                /* Subdirectory for @imports */
@@ -553,7 +553,7 @@ The plugin automatically:
 When `minifyOutput: true` is set:
 
 ```js
-Metalsmith(__dirname).use(
+Metalsmith(import.meta.dirname).use(
   bundledComponents({
     mainCSSEntry: 'lib/assets/main.css',
     minifyOutput: process.env.NODE_ENV === 'production' // Enable in production
@@ -575,7 +575,7 @@ To enable debug logs, set the `DEBUG` environment variable to `metalsmith-bundle
 metalsmith.env('DEBUG', 'metalsmith-bundled-components*');
 ```
 
-Alternatively, you can set `DEBUG` to `metalsmith:*` to debug all Metalsmith plugins.
+To see debug output from every plugin whose namespace starts with `metalsmith-`, set `DEBUG` to `metalsmith-*`.
 
 ## CLI Usage
 
@@ -588,15 +588,25 @@ To use this plugin with the Metalsmith CLI, add `metalsmith-bundled-components` 
       "metalsmith-bundled-components": {
         "basePath": "lib/layouts/components/_partials",
         "sectionsPath": "lib/layouts/components/sections",
-        "postcss": {
-          "enabled": true,
-          "plugins": ["autoprefixer", "cssnano"]
-        }
+        "minifyOutput": true
       }
     }
   ]
 }
 ```
+
+PostCSS plugins are JavaScript functions and cannot be expressed in `metalsmith.json`. To use PostCSS, configure the plugin through the JavaScript API.
+
+## Subpath Exports
+
+Two internal modules are exported for tools that need the same logic the plugin uses, such as a generator that builds pages from data:
+
+```js
+import { buildComponentsSchema, resolveFields } from 'metalsmith-bundled-components/schema';
+import { validateSection, validateSections } from 'metalsmith-bundled-components/validation';
+```
+
+`validateSection(section, validation, context)` returns `{ valid, error }` for the first failure. `validateSections(sections, getManifest, fileName, { reportAllErrors })` returns an array of error objects. These follow the plugin's version; treat a change to them as you would a change to the plugin's options.
 
 ## License
 
@@ -610,7 +620,7 @@ Portions of this project were developed with the assistance of AI tools includin
 - Assist with documentation
 - Troubleshoot bugs and explore alternative approaches
 
-All AI-assisted code has been reviewed and tested to ensure it meets project standards. See the included [CLAUDE.md](CLAUDE.md) and [PROMPT-TEMPLATE.md](PROMPT-TEMPLATE.md) files for more details.
+All AI-assisted code has been reviewed and tested to ensure it meets project standards. See the included [CLAUDE.md](CLAUDE.md) file for more details.
 
 [npm-badge]: https://img.shields.io/npm/v/metalsmith-bundled-components.svg
 [npm-url]: https://www.npmjs.com/package/metalsmith-bundled-components
