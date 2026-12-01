@@ -37,7 +37,8 @@
  * @property {string} [mainCSSEntry] - Main CSS entry point (design tokens, base styles)
  * @property {string} [mainJSEntry] - Main JavaScript entry point (app initialization)
  * @property {boolean} [minifyOutput] - Enable esbuild minification for production
- * @property {PostCSSConfiguration} [postcss] - PostCSS configuration via esbuild plugin
+ * @property {string|string[]} [target] - esbuild target for the JavaScript bundle
+ * @property {PostCSSConfiguration} [postcss] - PostCSS configuration, applied to every CSS file esbuild loads
  * @property {ValidationOptions} [validation] - Component property validation settings
  * @property {SchemaOptions} [schema] - Editor schema emit settings
  * @property {LayerOptions} [layers] - Cascade layer wrapping and site override pickup
@@ -53,8 +54,9 @@ const defaults = {
   mainCSSEntry: 'lib/assets/main.css', // Main CSS entry (design tokens, base styles)
   mainJSEntry: 'lib/assets/main.js', // Main JS entry (app initialization)
   minifyOutput: false, // Enable esbuild minification
+  target: 'es2020', // esbuild target for the JavaScript bundle
   postcss: {
-    enabled: false, // PostCSS via esbuild plugin
+    enabled: false, // Run PostCSS over every CSS file esbuild loads
     plugins: [], // PostCSS plugins array
     options: {} // Additional PostCSS options
   },

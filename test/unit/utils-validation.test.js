@@ -461,6 +461,38 @@ describe('Utils - Validation', () => {
       return manifest;
     };
 
+    it('reports only the first failure per section by default', () => {
+      const sections = [{ sectionType: 'wrong', isAnimated: 'yes' }];
+      const getManifest = () => mockGetManifest('hero');
+
+      const errors = validateSections(sections, getManifest, 'test.md');
+      assert.strictEqual(errors.length, 1);
+    });
+
+    it('reports every failure in a section when reportAllErrors is set', () => {
+      const sections = [{ sectionType: 'wrong', isAnimated: 'yes' }];
+      const getManifest = () => mockGetManifest('hero');
+
+      const errors = validateSections(sections, getManifest, 'test.md', { reportAllErrors: true });
+      assert.strictEqual(errors.length, 2);
+      assert(errors[0].message.includes('Section 0 (wrong) in test.md:'));
+      assert(errors[0].message.includes('sectionType'));
+      assert(errors[1].message.includes('isAnimated'));
+      assert(errors.every((error) => error.sectionIndex === 0));
+    });
+
+    it('reports missing required properties alongside property failures', () => {
+      const getManifest = () => ({
+        validation: { required: ['title', 'text.body'], properties: { level: { enum: ['h1', 'h2'] } } }
+      });
+
+      const errors = validateSections([{ sectionType: 'x', level: 'h9' }], getManifest, '', { reportAllErrors: true });
+      assert.deepStrictEqual(
+        errors.map((error) => error.message.split('\n  ')[1].split(':')[0]),
+        ['title', 'text.body', 'level']
+      );
+    });
+
     it('should validate all sections successfully', () => {
       const sections = [
         { sectionType: 'hero', isAnimated: true },

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { build } from 'esbuild';
-import postcssPlugin from 'esbuild-plugin-postcss';
+import postcss from 'postcss';
 import { collectOverrides, layerOrderStatement, sublayerOrderStatement, wrapInLayer } from '../utils/css-layers.js';
 import { sortByDependencyOrder } from '../utils/dependency-resolver.js';
 
@@ -13,9 +13,41 @@ import { sortByDependencyOrder } from '../utils/dependency-resolver.js';
  */
 
 /**
+ * An esbuild plugin that runs every CSS file esbuild loads through PostCSS.
+ *
+ * It hooks `onLoad` for `.css`, so the concatenated bundle and each file it
+ * pulls in through `@import` are all transformed before esbuild resolves
+ * imports and minifies. A PostCSS failure rejects the load, which fails the
+ * esbuild build and so the Metalsmith build.
+ *
+ * @param {Array} postcssPlugins - PostCSS plugins, as accepted by `postcss()`
+ * @param {Object} [postcssOptions] - Extra options passed to `processor.process()`
+ * @returns {import('esbuild').Plugin} esbuild plugin
+ */
+function createPostcssPlugin(postcssPlugins, postcssOptions = {}) {
+  const processor = postcss(postcssPlugins);
+
+  return {
+    name: 'bundled-components-postcss',
+    setup(esbuild) {
+      esbuild.onLoad({ filter: /\.css$/ }, async (args) => {
+        const source = await fs.promises.readFile(args.path, 'utf8');
+        const result = await processor.process(source, { ...postcssOptions, from: args.path, to: args.path });
+
+        return {
+          contents: result.css,
+          loader: 'css',
+          warnings: result.warnings().map((warning) => ({ text: warning.toString() }))
+        };
+      });
+    }
+  };
+}
+
+/**
  * Bundle main entries and components using esbuild with plugins for modern, optimized output
  * - Uses esbuild.build() for full plugin ecosystem support
- * - Integrates PostCSS via esbuild-plugin-postcss
+ * - Runs PostCSS over every loaded CSS file when `postcss.enabled` is set
  * - Merges main entries with component assets into single output files
  * - Processing order: Main entries → Base components → Section components
  * - Supports tree shaking, minification (via minifyOutput flag), and modern JS output
@@ -108,14 +140,11 @@ async function bundleWithESBuild(baseComponents, sectionComponents, projectRoot,
   // Configure esbuild plugins for enhanced CSS/JS processing
   const plugins = [];
 
-  // Add PostCSS plugin if configured
-  if (options.postcss?.enabled) {
-    plugins.push(
-      postcssPlugin.default({
-        plugins: options.postcss.plugins || [],
-        ...(options.postcss.options || {})
-      })
-    );
+  // Add PostCSS if configured. With no plugins there is nothing to run, and
+  // PostCSS itself warns when asked to process with an empty plugin list.
+  const postcssPlugins = options.postcss?.plugins || [];
+  if (options.postcss?.enabled && postcssPlugins.length > 0) {
+    plugins.push(createPostcssPlugin(postcssPlugins, options.postcss.options));
   }
 
   // Bundle CSS if we have any CSS files
@@ -152,18 +181,19 @@ async function bundleWithESBuild(baseComponents, sectionComponents, projectRoot,
        * rules, no matter how the component names happen to sort.
        */
       const bundledNames = new Set(cssFileOwner.values());
-      const orderedNames = sortByDependencyOrder(allComponents)
-        .map((component) => component.name)
-        .filter((name) => bundledNames.has(name));
+      const usedNames = sortByDependencyOrder(allComponents).map((component) => component.name);
+      const orderedNames = usedNames.filter((name) => bundledNames.has(name));
 
       /*
        * Site overrides are appended after every component, each in its own
        * site.<name> sublayer. They ship only for components this build
-       * actually uses, the same rule canon CSS follows.
+       * actually uses, the same rule canon CSS follows. A used component
+       * that has no stylesheet of its own still gets its override: a site
+       * may want to style a component the library ships unstyled.
        */
       let overrideNames = [];
       if (options.layers?.enabled) {
-        const overrides = collectOverrides(orderedNames, projectRoot, options.layers);
+        const overrides = collectOverrides(usedNames, projectRoot, options.layers);
         overrideNames = overrides.map((override) => override.name);
         for (const override of overrides) {
           cssContents.push(wrapInLayer(`${options.layers.siteLayer}.${override.name}`, override.css));
@@ -308,7 +338,7 @@ async function bundleWithESBuild(baseComponents, sectionComponents, projectRoot,
           plugins,
           format: 'iife',
           minify: options.minifyOutput === true,
-          target: options.target || 'es2020',
+          target: options.target,
           treeShaking: true,
           logLevel: 'silent',
           absWorkingDir: projectRoot // Set working directory for better path resolution

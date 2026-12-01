@@ -383,13 +383,52 @@ function validateSection(section, validation, context = '') {
 }
 
 /**
+ * Collect every validation failure for a section instead of stopping at the
+ * first one: each missing required property, and the first failing
+ * constraint of each declared property.
+ *
+ * @param {Object} section - Section data to validate
+ * @param {ValidationConfig} validation - Validation configuration
+ * @returns {string[]} Error messages, empty when the section is valid
+ */
+function collectSectionErrors(section, validation) {
+  const errors = [];
+
+  if (!validation || typeof validation !== 'object') {
+    return errors;
+  }
+
+  if (Array.isArray(validation.required)) {
+    for (const propertyPath of validation.required) {
+      if (!hasNestedProperty(section, propertyPath)) {
+        errors.push(`${propertyPath}: required property is missing`);
+      }
+    }
+  }
+
+  if (validation.properties) {
+    for (const [propertyPath, rule] of Object.entries(validation.properties)) {
+      const result = validateProperty(getNestedProperty(section, propertyPath), rule, propertyPath);
+      if (!result.valid) {
+        errors.push(result.error);
+      }
+    }
+  }
+
+  return errors;
+}
+
+/**
  * Validate multiple sections with context information
  * @param {Array} sections - Array of sections to validate
  * @param {Function} getManifest - Function to get manifest for a section type
  * @param {string} [fileName] - File name for error context
+ * @param {Object} [options] - Reporting options
+ * @param {boolean} [options.reportAllErrors=false] - Report every failure in a
+ *   section (one entry each) instead of only the first
  * @returns {Array<ValidationError>} Array of validation errors
  */
-function validateSections(sections, getManifest, fileName = '') {
+function validateSections(sections, getManifest, fileName = '', options = {}) {
   const errors = [];
 
   if (!Array.isArray(sections)) {
@@ -416,11 +455,16 @@ function validateSections(sections, getManifest, fileName = '') {
         ? `Section ${index} (${sectionType}) in ${fileName}:`
         : `Section ${index} (${sectionType}):`;
 
-      const result = validateSection(section, manifest.validation, context);
-      if (!result.valid) {
+      const messages = options.reportAllErrors
+        ? collectSectionErrors(section, manifest.validation).map((message) => `${context}\n  ${message}`)
+        : [validateSection(section, manifest.validation, context)]
+            .filter((result) => !result.valid)
+            .map((result) => result.error);
+
+      for (const message of messages) {
         errors.push({
           propertyPath: `sections[${index}]`,
-          message: result.error,
+          message,
           value: section,
           sectionType,
           sectionIndex: index,
@@ -437,6 +481,7 @@ function validateSections(sections, getManifest, fileName = '') {
 }
 
 export {
+  collectSectionErrors,
   generateTip,
   getNestedProperty,
   hasNestedProperty,

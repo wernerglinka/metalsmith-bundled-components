@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import equals from 'assert-dir-equal';
@@ -118,53 +118,77 @@ describe('metalsmith-bundled-components', () => {
   });
 
   // Test PostCSS integration with import resolution
-  it('should process CSS @imports with PostCSS when postcss option is enabled', (_t, done) => {
-    const postcssImport = async () => {
-      // Mock postcss-import plugin functionality
-      return {
-        postcssPlugin: 'postcss-import',
-        Once() {
-          // This is a simplified mock - in real usage, postcss-import resolves @import statements
+  describe('PostCSS', () => {
+    const postcssOptions = (plugins) => ({
+      basePath: 'lib/layouts/components/_partials',
+      sectionsPath: 'lib/layouts/components/sections',
+      mainCSSEntry: 'lib/assets/main.css',
+      mainJSEntry: 'lib/assets/main.js',
+      cssDest: 'assets/main.css',
+      jsDest: 'assets/main.js',
+      postcss: { enabled: true, plugins, options: {} }
+    });
+
+    it('runs the configured plugins over the bundle and every imported file', async () => {
+      // A real PostCSS plugin: tags each stylesheet it is handed and rewrites
+      // one declaration, so the output proves the plugin actually ran.
+      const processed = [];
+      const marker = {
+        postcssPlugin: 'test-marker',
+        Once(root) {
+          processed.push(basename(root.source.input.file));
+        },
+        Declaration(decl) {
+          if (decl.prop === 'box-sizing') {
+            decl.value = 'content-box';
+          }
         }
       };
-    };
-    postcssImport.postcss = true;
 
-    Metalsmith(fixture('postcss-integration'))
-      .use(
-        bundledComponents({
-          basePath: 'lib/layouts/components/_partials',
-          sectionsPath: 'lib/layouts/components/sections',
-          mainCSSEntry: 'lib/assets/main.css',
-          mainJSEntry: 'lib/assets/main.js',
-          cssDest: 'assets/main.css',
-          jsDest: 'assets/main.js',
-          postcss: {
-            enabled: true,
-            plugins: [postcssImport],
-            options: {}
-          }
-        })
-      )
-      .build((err) => {
-        if (err) {
-          done(err);
-          return;
+      const files = await Metalsmith(fixture('postcss-integration'))
+        .use(bundledComponents(postcssOptions([marker])))
+        .process();
+      const css = files['assets/main.css'].contents.toString();
+
+      // Imports are still resolved
+      assert(css.includes('--font-primary'), 'CSS should contain design tokens from imported file');
+      assert(css.includes('.banner'), 'CSS should contain component styles');
+      assert(css.includes('.text'), 'CSS should contain required component styles');
+
+      // The plugin saw the concatenated bundle and both @import targets
+      assert(processed.includes('main.css'), 'plugin should process the bundle');
+      assert(processed.includes('_base.css'), 'plugin should process imported files');
+      assert(processed.includes('_design-tokens.css'), 'plugin should process imported files');
+
+      // And its transform is in the output
+      assert(css.includes('content-box'), 'plugin transform should reach the output');
+      assert(!css.includes('border-box'), 'original declaration value should be gone');
+    });
+
+    it('fails the build when a PostCSS plugin throws', async () => {
+      const broken = {
+        postcssPlugin: 'test-broken',
+        Once() {
+          throw new Error('postcss exploded');
         }
-        assert.strictEqual(err, null);
+      };
 
-        // Verify that CSS was processed and imports were resolved
-        const cssOutputPath = fixture('postcss-integration/build/assets/main.css');
-        const cssContent = readFileSync(cssOutputPath, 'utf8');
+      await assert.rejects(
+        () =>
+          Metalsmith(fixture('postcss-integration'))
+            .use(bundledComponents(postcssOptions([broken])))
+            .process(),
+        /CSS bundling failed/
+      );
+    });
 
-        // Should contain design tokens and base styles (resolved from @imports)
-        assert(cssContent.includes('--font-primary'), 'CSS should contain design tokens from imported file');
-        assert(cssContent.includes('box-sizing'), 'CSS should contain base styles from imported file');
-        assert(cssContent.includes('.banner'), 'CSS should contain component styles');
-        assert(cssContent.includes('.text'), 'CSS should contain required component styles');
-
-        done();
-      });
+    it('bundles normally when PostCSS is enabled with no plugins', async () => {
+      const files = await Metalsmith(fixture('postcss-integration'))
+        .use(bundledComponents(postcssOptions([])))
+        .process();
+      const css = files['assets/main.css'].contents.toString();
+      assert(css.includes('border-box'), 'CSS should pass through unchanged');
+    });
   });
 
   // Test production mode with minification using default fixture
@@ -379,6 +403,13 @@ describe('metalsmith-bundled-components', () => {
           // A component without an override contributes no site layer
           assert(!css.includes('@layer site.button'), 'button has no override, so no site.button layer');
 
+          // A used component with no stylesheet of its own still gets its
+          // override, but no components sublayer since it ships no CSS.
+          assert(css.includes('@layer site.icon'), 'override for an unstyled component should ship');
+          assert(css.includes('teal'), 'unstyled component override rules should be in the bundle');
+          assert(declared.includes('site.icon'), 'should declare the site sublayer for the unstyled component');
+          assert(!declared.includes('components.icon'), 'an unstyled component declares no components sublayer');
+
           // Hand-authored main CSS is never auto-wrapped
           assert(css.includes('body'), 'main entry should still be present');
 
@@ -401,6 +432,7 @@ describe('metalsmith-bundled-components', () => {
           const css = readFileSync(fixture('layers/build/assets/main.css'), 'utf8');
           assert(!css.includes('@layer'), 'no @layer should appear with the default options');
           assert(!css.includes('rebeccapurple'), 'overrides should not be picked up when layers are off');
+          assert(!css.includes('teal'), 'overrides should not be picked up when layers are off');
           assert(css.includes('.banner'), 'component CSS should still bundle normally');
 
           done();

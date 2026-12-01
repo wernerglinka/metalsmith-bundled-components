@@ -1,0 +1,7 @@
+{
+  "name": "icon",
+  "type": "partial",
+  "description": "Markup-only partial with no stylesheet of its own",
+  "styles": [],
+  "scripts": []
+}

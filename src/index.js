@@ -24,7 +24,7 @@ import { validateSections } from './utils/validation.js';
  * from component-based architectures using esbuild. All component styles and scripts are
  * merged into the main CSS and JS files, creating a single bundle for each asset type.
  * Processing order: main entries → base components → section components.
- * Includes PostCSS support via esbuild plugins and validation for component properties.
+ * Includes optional PostCSS processing and validation for component properties.
  *
  * TWO-PHASE PLUGIN PATTERN:
  * Phase 1: Configuration phase - Normalizes and validates options once at plugin registration
@@ -168,7 +168,8 @@ This likely indicates a configuration error. Please verify:
               const fileErrors = validateSections(
                 sections,
                 (sectionType) => getManifest(componentMap, sectionType),
-                fileName
+                fileName,
+                { reportAllErrors: options.validation.reportAllErrors }
               );
               allValidationErrors.push(...fileErrors);
             }
@@ -232,14 +233,16 @@ This likely indicates a configuration error. Please verify:
       }
 
       /*
-       * Simple build order: base → sections (in filesystem discovery order)
-       * No dependency resolution needed since components are namespaced (CSS)
-       * and wrapped in IIFEs (JS), so load order doesn't affect functionality
+       * Simple build order: base → sections (in filesystem discovery order).
+       * Component CSS is namespaced and component JS is imported as isolated
+       * ES modules into one IIFE bundle, so concatenation order does not
+       * affect behavior. Cascade layers are the exception: when layers are
+       * on, the bundler declares component sublayers in dependency order.
        */
       const buildOrder = [...baseComponents.map((c) => c.name), ...sectionComponents.map((c) => c.name)];
       debug('Build order: %s', buildOrder.join(' → '));
 
-      // PostCSS is handled via esbuild plugin
+      // PostCSS runs inside the esbuild CSS build, over every loaded CSS file
       if (options.postcss?.enabled) {
         debug('PostCSS processing enabled with %d plugins', options.postcss.plugins?.length || 0);
       }
